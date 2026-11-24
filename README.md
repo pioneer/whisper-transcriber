@@ -21,11 +21,11 @@ Ti Mobile).
   explicitly.
 - Clean Ctrl+C handling — partial output is kept; pass `--resume` on the next
   invocation to continue from the last completed segment.
-- Fails loudly (non-zero exit + clear message) if CUDA was requested but
-  isn't usable at all — never silently falls back to CPU. If CUDA runs out
-  of VRAM, it keeps resuming on CUDA while progress advances. If CUDA stalls,
-  it allows two additional attempts without progress, then loudly resumes on
-  CPU. Configure `--cuda-retries` or disable CPU fallback with `--no-cpu-fallback`.
+- Prints CUDA initialization/library errors and falls back to CPU by default.
+  If CUDA runs out of VRAM, it keeps resuming on CUDA while progress advances.
+  If CUDA stalls, it allows two additional attempts without progress, then
+  resumes on CPU. Configure `--cuda-retries` or disable CPU fallback with
+  `--no-cpu-fallback`.
 - `uv run inv diagnose` reports Python/OS/library/CUDA state without
   depending on PyTorch.
 
@@ -146,7 +146,10 @@ after the stalled retry budget is exhausted.
 
 Pass a URL instead of a local path, and the video is downloaded first with
 [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (must be installed separately,
-e.g. `pip install yt-dlp` or via your system package manager):
+e.g. `pip install 'yt-dlp[default]'` or via your system package manager).
+YouTube downloads also need a supported JavaScript runtime such as
+[Deno](https://github.com/yt-dlp/yt-dlp/wiki/EJS) on `PATH`. FFmpeg is needed when
+merging separate video/audio streams.
 
 ```bash
 uv run inv transcribe https://example.com/watch?v=abc123
@@ -165,6 +168,19 @@ uv run inv transcribe https://example.com/watch?v=abc123 \
 uv run inv transcribe https://example.com/watch?v=abc123 --cookies-from-browser=firefox
 # Or set in .env: YTDLP_COOKIES_FROM_BROWSER=firefox
 ```
+
+If YouTube reports `a.addOnDisposeCallback is not a function`, followed by
+`Only images are available` or `Requested format is not available`, update
+yt-dlp through the package manager used to install it, then check the version
+visible to the project:
+
+```bash
+uv run yt-dlp --version
+```
+
+This [upstream player bug](https://github.com/yt-dlp/yt-dlp/issues/18123) was fixed
+in yt-dlp `2026.11.23`. For URL summaries, `--no-gemini` skips the Gemini request
+and goes directly to local transcription if the API keeps timing out.
 
 The TXT/SRT outputs are written next to the downloaded video file inside the
 download folder, named after the video's title (e.g. `My Video.a1b2c3d4e5.mp4`,
@@ -403,10 +419,15 @@ eval "$(uv run inv cuda-env)"
 - **Model download failures** — check your internet connection; once a
   model is cached under `~/.cache/huggingface/`, no network is required.
 
-By design, this tool **never silently falls back from CUDA to CPU** — if
-you asked for `--device=cuda` and it can't be used *at all* (no device,
-missing libraries, etc.), you get a clear error and a non-zero exit code,
-not a slow surprise. For VRAM exhaustion at model load or mid-transcription,
+When CUDA cannot initialize (including `CUDA failed with error unknown error`)
+or required CUDA libraries are missing, the tool prints the original error and
+continues on CPU by default, keeping the same model. Use `--no-cpu-fallback`
+with `inv transcribe` to fail instead. GPU-only compute types switch to `int8`
+for CPU fallback. Check `nvidia-smi` and `uv run inv diagnose` to investigate
+the driver; CPU fallback does not repair the driver itself. To bypass CUDA for
+a summary, use `uv run inv summary URL --device=cpu --compute-type=int8`.
+
+For VRAM exhaustion at model load or mid-transcription,
 it keeps resuming on CUDA whenever the saved media position advances, resetting
 the stalled retry counter. If an attempt makes no progress, it allows up to
 `--cuda-retries` additional attempts (default: 2) at that position. The previous

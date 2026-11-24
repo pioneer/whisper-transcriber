@@ -955,3 +955,46 @@ def test_run_transcribe_display_summary_option(
     )
     assert exit_code == 0
     mock_print.assert_not_called()
+
+
+@pytest.mark.parametrize("error_type", [cli.CudaUnavailableError, cli.CudaLibraryError])
+@pytest.mark.parametrize("stage", ["load", "stream"])
+@pytest.mark.parametrize("cpu_fallback", [True, False])
+def test_unavailable_cuda_fallback(
+    tmp_path, monkeypatch, capsys, error_type, stage, cpu_fallback
+) -> None:
+    attempted = []
+    info = TranscriptionInfo(language="en", language_probability=0.9, duration=2.0)
+
+    def failing_segments():
+        yield Segment(0.0, 1.0, "first half")
+        raise error_type("CUDA failed with error unknown error")
+
+    def fake_transcribe(path, config, start_time=0.0):
+        attempted.append((config.device, config.compute_type, start_time))
+        if config.device == "cuda":
+            if stage == "load":
+                raise error_type("CUDA failed with error unknown error")
+            return failing_segments(), info
+        return iter([Segment(start_time, 2.0, "remaining text")]), info
+
+    monkeypatch.setattr(cli, "transcribe", fake_transcribe)
+    result = cli.run_transcribe(
+        str(tmp_path / "video.wav"),
+        "large-v3",
+        "cuda",
+        "int8_float16",
+        None,
+        1,
+        cpu_fallback=cpu_fallback,
+    )
+    assert result == (0 if cpu_fallback else 1)
+    assert attempted == [("cuda", "int8_float16", 0.0)] + (
+        [("cpu", "int8", 1.0 if stage == "stream" else 0.0)] if cpu_fallback else []
+    )
+    if cpu_fallback:
+        text = (tmp_path / "video.txt").read_text()
+        assert text.count("remaining text") == 1
+        if stage == "stream":
+            assert text.count("first half") == 1
+        assert "CPU fallback (CUDA unavailable" in capsys.readouterr().out

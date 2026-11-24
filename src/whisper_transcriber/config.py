@@ -23,7 +23,7 @@ DEFAULT_VAD_FILTER = True
 # None means "automatic language detection".
 DEFAULT_LANGUAGE: str | None = None
 DEFAULT_MULTILINGUAL = False
-# After CUDA retries without progress are exhausted, allow CPU fallback.
+# Allow CPU fallback when CUDA is unavailable or stalled OOM retries are exhausted.
 DEFAULT_CPU_FALLBACK = True
 DEFAULT_CUDA_RETRIES = 2
 

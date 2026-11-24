@@ -99,14 +99,6 @@ def _classify_load_error(
                 "or retry with --device=cpu. See README 'CUDA troubleshooting' section.\n"
                 f"Original error: {exc}"
             )
-        no_device = "no cuda-capable device" in message
-        driver_issue = "cuda driver" in message or "cuda_error" in message
-        if no_device or driver_issue:
-            return CudaUnavailableError(
-                "CUDA was requested but no usable CUDA device was found.\n"
-                "Check `nvidia-smi` and `uv run inv diagnose`, or retry with --device=cpu.\n"
-                f"Original error: {exc}"
-            )
         if "out of memory" in message or "cuda_error_out_of_memory" in message:
             return OutOfMemoryError(
                 f"The GPU ran out of VRAM while {stage}.\n"
@@ -114,6 +106,19 @@ def _classify_load_error(
                 "lighter --compute-type (e.g. int8 instead of int8_float32), a lower "
                 "--beam-size (e.g. 1), or --device=cpu (slower, uses system RAM instead "
                 "of VRAM). Otherwise, use a smaller --model (e.g. medium or small).\n"
+                f"Original error: {exc}"
+            )
+
+        no_device = "no cuda-capable device" in message
+        driver_issue = any(
+            term in message for term in ("cuda driver", "cuda_error", "cuda failed with error")
+        )
+        if no_device or driver_issue:
+            return CudaUnavailableError(
+                "CUDA was requested but the GPU runtime could not initialize or continue.\n"
+                "Check `nvidia-smi` and `uv run inv diagnose`. If the driver is unavailable, "
+                "restore the NVIDIA driver or reboot after a driver update/suspend. "
+                "You can also retry with --device=cpu --compute-type=int8.\n"
                 f"Original error: {exc}"
             )
 

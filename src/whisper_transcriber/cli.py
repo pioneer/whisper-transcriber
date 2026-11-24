@@ -50,7 +50,14 @@ from .summarizer import (
     resolve_transcript_path,
     summarize_file,
 )
-from .transcriber import OutOfMemoryError, TranscriptionError, is_model_cached, transcribe
+from .transcriber import (
+    CudaLibraryError,
+    CudaUnavailableError,
+    OutOfMemoryError,
+    TranscriptionError,
+    is_model_cached,
+    transcribe,
+)
 from .youtube import summarize_youtube, youtube_video_id
 
 
@@ -91,6 +98,7 @@ def run_transcribe(
     video is downloaded first (to ``video_download_dir``, via
     ``video_download_command``).
 
+    Unavailable CUDA runtimes/libraries use CPU fallback immediately (if enabled).
     CUDA out-of-memory errors resume on CUDA while media progress advances.
     ``cuda_retries`` limits additional attempts without progress before CPU
     fallback (if enabled), keeping the same model/quality.
@@ -158,9 +166,17 @@ def run_transcribe(
     stalled_retries = 0
     retrying = False
 
-    def retry_after_oom(exc: OutOfMemoryError) -> bool:
-        nonlocal attempt_device, stalled_retries
-        if attempt_device == "cuda" and resume_from > attempt_resume_from:
+    def retry_after_cuda_error(
+        exc: OutOfMemoryError | CudaUnavailableError | CudaLibraryError,
+    ) -> bool:
+        nonlocal attempt_device, stalled_retries, compute_type
+        if isinstance(exc, (CudaUnavailableError, CudaLibraryError)):
+            if attempt_device != "cuda" or not cpu_fallback:
+                print(f"\n\nError during transcription: {exc}", file=sys.stderr)
+                return False
+            attempt_device = "cpu"
+            retry_label = "CPU fallback (CUDA unavailable; this may be slower)"
+        elif attempt_device == "cuda" and resume_from > attempt_resume_from:
             stalled_retries = 0
             retry_label = "CUDA resume (progress made; retry budget reset)"
         elif attempt_device == "cuda" and stalled_retries < cuda_retries:
@@ -172,6 +188,8 @@ def run_transcribe(
         else:
             print(f"\n\nError during transcription: {exc}", file=sys.stderr)
             return False
+        if attempt_device == "cpu" and compute_type in {"float16", "int8_float16", "bfloat16"}:
+            compute_type = "int8"
         resume_note = f" from {_format_hms(resume_from)}" if resume_from > 0 else ""
         print(
             f"\n\n{exc}\n\nRetrying on --device={attempt_device}{resume_note}: {retry_label}...\n"
@@ -225,8 +243,8 @@ def run_transcribe(
 
         try:
             segments, info = transcribe(path, config, start_time=resume_from)
-        except OutOfMemoryError as exc:
-            retrying = retry_after_oom(exc)
+        except (OutOfMemoryError, CudaUnavailableError, CudaLibraryError) as exc:
+            retrying = retry_after_cuda_error(exc)
             if retrying:
                 continue
             return 1
@@ -288,8 +306,8 @@ def run_transcribe(
                 file=sys.stderr,
             )
             return 130
-        except OutOfMemoryError as exc:
-            retrying = retry_after_oom(exc)
+        except (OutOfMemoryError, CudaUnavailableError, CudaLibraryError) as exc:
+            retrying = retry_after_cuda_error(exc)
             if retrying:
                 continue
             return 1

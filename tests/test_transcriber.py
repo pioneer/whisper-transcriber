@@ -120,3 +120,22 @@ def test_transcribe_rejects_missing_file(tmp_path: Path) -> None:
     config = TranscriptionConfig()
     with pytest.raises(MediaNotFoundError):
         transcribe(missing, config, model=MagicMock())
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("CUDA failed with error unknown error", "CudaUnavailableError"),
+        ("CUDA driver version is insufficient", "CudaUnavailableError"),
+        ("CUDA_ERROR_OUT_OF_MEMORY", "OutOfMemoryError"),
+        ("CUDA failed with error out of memory", "OutOfMemoryError"),
+        ("libcudnn.so.9 could not be loaded", "CudaLibraryError"),
+    ],
+)
+def test_load_model_classifies_cuda_errors(monkeypatch, message, expected) -> None:
+    from whisper_transcriber import transcriber
+
+    constructor = MagicMock(side_effect=RuntimeError(message))
+    monkeypatch.setattr("faster_whisper.WhisperModel", constructor)
+    with pytest.raises(getattr(transcriber, expected), match=message):
+        transcriber.load_model(TranscriptionConfig())
