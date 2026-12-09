@@ -22,6 +22,67 @@ def _fake_transcribe(path, config, start_time=0.0):
     return segments, info
 
 
+def test_models_command_and_per_run_selection(tmp_path, monkeypatch, capsys) -> None:
+    from invoke import Context
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    import tasks
+
+    tasks.models.body(Context())
+    listing = capsys.readouterr().out
+    assert "fluid-speech-pro" in listing and "(default)" in listing
+    assert "parakeet" in listing and "large-v3-turbo" in listing
+    assert "large-v3" in listing
+
+    configs = []
+
+    def fake_transcribe(path, config, start_time=0.0):
+        configs.append(config)
+        return iter([Segment(0, 1, "hello")]), TranscriptionInfo("multilingual", None, 1)
+
+    monkeypatch.setattr(cli, "transcribe", fake_transcribe)
+    monkeypatch.setattr(cli, "is_model_cached", lambda *args: True)
+    monkeypatch.setattr(tasks, "_ensure_cuda_ld_library_path", lambda device: None)
+    for name in (None, "parakeet", "large-v3-turbo"):
+        kwargs = {"model": name} if name else {}
+        with pytest.raises(SystemExit) as result:
+            tasks.transcribe.body(Context(), str(tmp_path / "sample.wav"), **kwargs)
+        assert result.value.code == 0
+    assert [(c.model, c.device, c.compute_type) for c in configs] == [
+        ("fluid-speech-pro", "cpu", "int8"),
+        ("parakeet", "cpu", "int8"),
+        ("large-v3-turbo", "cuda", "int8_float32"),
+    ]
+
+
+def test_onnx_summary_does_not_use_placeholder_as_language(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "is_model_cached", lambda *args: True)
+    monkeypatch.setattr(
+        cli,
+        "transcribe",
+        lambda *args, **kwargs: (
+            iter([Segment(0, 1, "Вітаю всіх")]),
+            TranscriptionInfo("multilingual", None, 1),
+        ),
+    )
+    summarize = MagicMock(return_value=(tmp_path / "sample.summary.md", "# Summary"))
+    monkeypatch.setattr(cli, "summarize_file", summarize)
+    assert (
+        cli.run_transcribe(
+            str(tmp_path / "sample.wav"),
+            "fluid-speech-pro",
+            "auto",
+            "int8",
+            None,
+            5,
+            summarize=True,
+            display_summary=False,
+        )
+        == 0
+    )
+    assert summarize.call_args.args[1].language is None
+
+
 def test_run_transcribe_downloads_url_and_deletes_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -101,7 +162,7 @@ def test_run_transcribe_reports_model_source(
 ) -> None:
     media_file = tmp_path / "video.wav"
     media_file.write_bytes(b"fake data")
-    monkeypatch.setattr(cli, "is_model_cached", lambda model, device: cached)
+    monkeypatch.setattr(cli, "is_model_cached", lambda model, device, compute_type: cached)
     monkeypatch.setattr(cli, "transcribe", _fake_transcribe)
 
     exit_code = cli.run_transcribe(

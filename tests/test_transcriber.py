@@ -67,7 +67,7 @@ def test_transcribe_yields_segments_and_info(tmp_path: Path, multilingual: bool)
     mock_model = MagicMock()
     mock_model.transcribe.return_value = (iter(raw_segments), raw_info)
 
-    config = TranscriptionConfig(language="uk", multilingual=multilingual)
+    config = TranscriptionConfig(model="large-v3", language="uk", multilingual=multilingual)
     segments_iter, info = transcribe(media_file, config, model=mock_model)
 
     assert info.language == "uk"
@@ -102,7 +102,7 @@ def test_transcribe_passes_start_time_as_clip_timestamps(tmp_path: Path) -> None
     mock_model = MagicMock()
     mock_model.transcribe.return_value = (iter([]), raw_info)
 
-    config = TranscriptionConfig()
+    config = TranscriptionConfig(model="large-v3")
     transcribe(media_file, config, model=mock_model, start_time=42.5)
 
     mock_model.transcribe.assert_called_once_with(
@@ -138,4 +138,4 @@ def test_load_model_classifies_cuda_errors(monkeypatch, message, expected) -> No
     constructor = MagicMock(side_effect=RuntimeError(message))
     monkeypatch.setattr("faster_whisper.WhisperModel", constructor)
     with pytest.raises(getattr(transcriber, expected), match=message):
-        transcriber.load_model(TranscriptionConfig())
+        transcriber.load_model(TranscriptionConfig(model="large-v3"))

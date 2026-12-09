@@ -33,6 +33,7 @@ from .config import (
     resolve_delete_video,
 )
 from .downloader import VideoDownloadError, download_video, is_video_url
+from .models import ONNX_MODELS, resolve_device
 from .output import (
     TranscriptWriter,
     output_paths_for,
@@ -162,7 +163,7 @@ def run_transcribe(
 
     overall_start = time.monotonic()
     segments = None
-    attempt_device = device
+    attempt_device = resolve_device(model, device)
     stalled_retries = 0
     retrying = False
 
@@ -218,6 +219,12 @@ def run_transcribe(
             flush=True,
         )
         print(f"File:  {path}", flush=True)
+        if config.model in ONNX_MODELS:
+            print(
+                "ONNX: joint multilingual recognition, greedy decoding; "
+                "--language, --multilingual and --beam-size are Whisper-only controls.",
+                flush=True,
+            )
         if resuming:
             print(
                 f"Resuming{resume_note} (already-transcribed segments are kept)...",
@@ -228,12 +235,16 @@ def run_transcribe(
             loading_message = f"Loading model from local path: {model_path}..."
         else:
             try:
-                cached = is_model_cached(config.model, config.device)
+                cached = is_model_cached(config.model, config.device, config.compute_type)
             except TranscriptionError as exc:
                 print(f"\nError: {exc}", file=sys.stderr)
                 return 1
             if cached:
-                loading_message = "Loading model from the local Hugging Face cache..."
+                loading_message = (
+                    "Loading model from the local ONNX cache..."
+                    if config.model in ONNX_MODELS
+                    else "Loading model from the local Hugging Face cache..."
+                )
             else:
                 loading_message = (
                     "Downloading model from Hugging Face (may take a while depending "
@@ -255,10 +266,13 @@ def run_transcribe(
             print("\nCancelled before transcription started.", file=sys.stderr)
             return 130
 
-        print(
-            f"Detected language: {info.language} (probability {info.language_probability:.2f})",
-            flush=True,
-        )
+        if info.language_probability is None:
+            print("Language: multilingual (this model does not report language confidence).")
+        else:
+            print(
+                f"Detected language: {info.language} (probability {info.language_probability:.2f})",
+                flush=True,
+            )
         duration = info.duration
         if duration:
             print(f"Media duration: {_format_hms(duration)}", flush=True)
@@ -321,7 +335,11 @@ def run_transcribe(
         print(f"  {srt_path}")
 
         if summarize:
-            detected_lang = resolve_language_name(info.language)
+            detected_lang = (
+                resolve_language_name(info.language)
+                if info.language_probability is not None
+                else None
+            )
             effective_summary_lang = (
                 summary_language
                 or (resolve_language_name(language) if language else None)

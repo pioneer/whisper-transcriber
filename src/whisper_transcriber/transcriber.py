@@ -1,4 +1,4 @@
-"""Core transcription logic built on top of faster-whisper.
+"""Core transcription logic for faster-whisper and CPU ONNX models.
 
 This module intentionally knows nothing about the CLI or Invoke; it exposes
 plain functions/generators that ``cli.py`` orchestrates.
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import SUPPORTED_EXTENSIONS, TranscriptionConfig
+from .models import ONNX_MODELS
 
 
 class TranscriptionError(Exception):
@@ -60,7 +61,7 @@ class TranscriptionInfo:
     """Metadata about the media/transcription, known before segments finish."""
 
     language: str
-    language_probability: float
+    language_probability: float | None
     duration: float
 
 
@@ -141,7 +142,12 @@ def _classify_load_error(
 
 
 def load_model(config: TranscriptionConfig) -> Any:
-    """Load and return a ``faster_whisper.WhisperModel``, raising readable errors."""
+    """Load the selected backend's model, raising readable errors."""
+    if config.model in ONNX_MODELS:
+        from .onnx_backend import load_model as load_onnx_model
+
+        return load_onnx_model(config)
+
     from faster_whisper import WhisperModel
 
     try:
@@ -154,8 +160,13 @@ def load_model(config: TranscriptionConfig) -> Any:
         raise _classify_load_error(exc, config.device) from exc
 
 
-def is_model_cached(model: str, device: str) -> bool:
-    """Return whether a Hugging Face model is available in the local cache."""
+def is_model_cached(model: str, device: str, compute_type: str = "int8_float32") -> bool:
+    """Return whether model files are available in the selected backend's cache."""
+    if model in ONNX_MODELS:
+        from .onnx_backend import is_model_cached as is_onnx_cached
+
+        return is_onnx_cached(model, "int8" if compute_type == "int8_float32" else compute_type)
+
     from faster_whisper.utils import download_model
     from huggingface_hub.errors import LocalEntryNotFoundError
 
@@ -186,6 +197,11 @@ def transcribe(
     consumed to actually run inference, one segment at a time.
     """
     validate_media_path(path)
+
+    if config.model in ONNX_MODELS:
+        from .onnx_backend import transcribe as transcribe_onnx
+
+        return transcribe_onnx(path, config, model=model, start_time=start_time)
 
     if model is None:
         model = load_model(config)

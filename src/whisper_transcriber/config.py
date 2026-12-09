@@ -5,14 +5,16 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from .models import ONNX_MODELS, resolve_device
+
 #: Supported media file extensions (video and audio).
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
     {".mp4", ".mkv", ".webm", ".mp3", ".wav", ".m4a", ".avi"}
 )
 
-# Available models: tiny, base, small, medium, large, large-v3
-DEFAULT_MODEL = "large-v3"
-DEFAULT_DEVICE = "cuda"
+DEFAULT_MODEL = "fluid-speech-pro"
+# ONNX models use CPU; Whisper models retain their CUDA default.
+DEFAULT_DEVICE = "auto"
 # int8_float16 needs compute capability >= 7.0 (Turing+). Pascal cards like the
 # GTX 1050 Ti (6.1) only support float16-free compute types efficiently, so
 # int8_float32 is the fastest type that works everywhere; override with
@@ -76,6 +78,11 @@ class TranscriptionConfig:
     vad_filter: bool = DEFAULT_VAD_FILTER
     language: str | None = DEFAULT_LANGUAGE
     multilingual: bool = DEFAULT_MULTILINGUAL
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "device", resolve_device(self.model, self.device))
+        if self.model in ONNX_MODELS and self.compute_type == DEFAULT_COMPUTE_TYPE:
+            object.__setattr__(self, "compute_type", "int8")
 
 
 @dataclass(frozen=True, slots=True)

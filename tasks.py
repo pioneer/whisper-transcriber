@@ -33,6 +33,7 @@ from whisper_transcriber.config import (
     DEFAULT_VIDEO_DOWNLOAD_DIR,
 )
 from whisper_transcriber.diagnostics import cuda_library_dirs
+from whisper_transcriber.models import ONNX_MODELS, resolve_device
 
 
 def _ensure_cuda_ld_library_path(device: str) -> None:
@@ -68,7 +69,13 @@ def _delete_video_override(delete_video: bool, keep_video: bool) -> bool | None:
     return True if delete_video else None
 
 
-@task
+@task(
+    help={
+        "model": "Model name (default: fluid-speech-pro). Run `uv run inv models` to list.",
+        "device": "auto (default): CPU for ONNX, CUDA for Whisper; or cpu/cuda.",
+        "compute-type": "ONNX: int8 (default) or float32. Whisper: int8_float32 by default.",
+    }
+)
 def transcribe(
     c: Context,
     file: str,
@@ -97,7 +104,7 @@ def transcribe(
 ) -> None:
     """Transcribe a video/audio file, or a video URL, to <file>.txt and <file>.srt."""
     delete_override = _delete_video_override(delete_video, keep_video)
-    _ensure_cuda_ld_library_path(device)
+    _ensure_cuda_ld_library_path(resolve_device(model, device))
 
     from whisper_transcriber.cli import run_transcribe
 
@@ -158,7 +165,7 @@ def summarize(
 
     delete_override = _delete_video_override(delete_video, keep_video)
     if is_video_url(file):
-        _ensure_cuda_ld_library_path(device)
+        _ensure_cuda_ld_library_path(resolve_device(transcription_model, device))
 
     from whisper_transcriber.cli import run_summarize
 
@@ -184,6 +191,21 @@ def summarize(
         delete_video=delete_override,
     )
     raise SystemExit(exit_code)
+
+
+@task
+def models(c: Context) -> None:
+    """List transcription models; choose one with transcribe --model=NAME."""
+    from faster_whisper.utils import available_models
+
+    print("Model                 Backend          Automatic device")
+    for name, spec in ONNX_MODELS.items():
+        marker = " (default)" if name == DEFAULT_MODEL else ""
+        print(f"{name:<21} ONNX Runtime     CPU/int8{marker}\n  {spec.description}")
+    for name in available_models():
+        print(f"{name:<21} faster-whisper   CUDA/{DEFAULT_COMPUTE_TYPE}")
+    print("\nChoose per run: uv run inv transcribe audio.mp4 --model=parakeet")
+    print("Whisper also accepts CTranslate2 model directories and Hugging Face model IDs.")
 
 
 @task

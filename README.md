@@ -1,6 +1,8 @@
 # whisper-transcriber
 
 Local, offline video/audio transcription powered by
+[Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx)
+and Parakeet via ONNX Runtime, or
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2).
 No cloud APIs, no PyTorch dependency, no artificial duration limits — built
 for long recordings (multi-hour) on a modest GPU (tested on a 4 GB GTX 1050
@@ -17,8 +19,8 @@ Ti Mobile).
   duration, percentage complete, real (wall-clock) time elapsed, and estimated
   transcription time remaining (based on the current attempt's speed).
 - Voice activity detection (VAD) enabled by default.
-- Automatic language detection, or pass `--language=uk` / `--language=ru`
-  explicitly.
+- Joint multilingual recognition with Fluid/Parakeet. Whisper supports automatic
+  language detection or explicit `--language=uk` / `--language=ru`.
 - Clean Ctrl+C handling — partial output is kept; pass `--resume` on the next
   invocation to continue from the last completed segment.
 - Prints CUDA initialization/library errors and falls back to CPU by default.
@@ -68,16 +70,22 @@ The command uses the files in the current working directory.
 ## Usage
 
 ```bash
-# Basic transcription (auto language detection, model=medium, device=cuda)
+# Basic transcription (Fluid Speech Pro, CPU/int8, multilingual)
 uv run inv transcribe path/to/video.mp4
 
-# Force Ukrainian
-uv run inv transcribe path/to/video.mp4 --language=uk
+# List available transcription models
+uv run inv models
 
-# Force Russian
-uv run inv transcribe path/to/video.mp4 --language=ru
+# Choose a model for this run only
+uv run inv transcribe path/to/video.mp4 --model=parakeet
+uv run inv transcribe path/to/video.mp4 --model=large-v3-turbo
+uv run inv transcribe path/to/video.mp4 --model=large-v3
 
-# Use a smaller/faster model
+# Force Ukrainian or Russian with a Whisper model
+uv run inv transcribe path/to/video.mp4 --model=large-v3-turbo --language=uk
+uv run inv transcribe path/to/video.mp4 --model=large-v3-turbo --language=ru
+
+# Use a smaller Whisper model
 uv run inv transcribe path/to/video.mp4 --model=small
 
 # Run on CPU (no GPU / CUDA not available)
@@ -133,9 +141,10 @@ unchanged media and transcription settings; both output files must remain togeth
 For URLs, keep the same URL and download directory. No existing output starts a
 fresh transcription; incomplete or mismatched files produce an error without being
 overwritten. Without `--resume`, rerunning replaces the transcript as before.
-Resumed transcription skips VAD, as with automatic OOM retries.
+Resumed Whisper transcription skips VAD, as with automatic OOM retries.
+Fluid/Parakeet retain VAD when resuming and skip recognition of the completed prefix.
 
-A restarted command uses its requested device (`cuda` by default), even if the
+A restarted command uses its requested device (`auto` by default), even if the
 previous process fell back to CPU. CUDA retries can recover transient memory
 pressure, but cannot guarantee success if the model exceeds available VRAM.
 The CUDA retry budget applies only to attempts without progress; each advancing
@@ -309,28 +318,46 @@ check important claims against the source.
 YouTube's in-page “Ask YouTube” AI is not used: there is no documented public API
 for this feature, and the tool does not automate the YouTube or Gemini web UI.
 
-## Model recommendations for 4 GB VRAM
+## Transcription models
 
-| Model    | VRAM (approx, int8/float16) | Notes                                   |
-|----------|------------------------------|------------------------------------------|
-| `small`  | ~1 GB                        | Fast, good for quick drafts / long files |
-| `medium` | ~2.5–3 GB                    | Default. Best accuracy that reliably fits in 4 GB |
-| `large-v3` | ~4.5 GB+ (int8)             | Usually too tight on a 4 GB card; expect OOM or very slow fallback |
+Run `uv run inv models` to list model names. Select one with
+`uv run inv transcribe file.mp4 --model=NAME`; this does not change future runs.
+URL summarization's local fallback uses the same default and accepts
+`--transcription-model=NAME` (its `--model` selects the summarizer instead).
 
-**`small` vs `medium`**: `medium` has roughly 3x more parameters than
-`small` and is noticeably more accurate, especially for accents,
-background noise, and non-English speech (Ukrainian/Russian included) — at
-the cost of being several times slower and using more VRAM. `small` is a
-reasonable choice when you need speed (e.g. quick previews, near
-real-time use) and can tolerate more transcription errors. On a 4 GB card,
-`medium` with `compute_type=int8_float32` (the default here) is the sweet
-spot; drop to `small` if you hit VRAM pressure with other GPU workloads
-running, or need faster turnaround.
+| Model | Backend / automatic device | Notes |
+|-------|----------------------------|-------|
+| `fluid-speech-pro` | ONNX Runtime, CPU/int8 | **Default.** English, Russian, Ukrainian and 22 other languages |
+| `parakeet` | ONNX Runtime, CPU/int8 | NVIDIA Parakeet TDT 0.6B v3; same 25 languages |
+| `large-v3-turbo` | faster-whisper, CUDA/int8_float32 | Faster Whisper; some accuracy loss versus large-v3 |
+| `large-v3` | faster-whisper, CUDA/int8_float32 | Previous default; often exceeds 4 GB VRAM and falls back to CPU |
+| `medium`, `small`, etc. | faster-whisper, CUDA/int8_float32 | Existing Whisper names, CT2 directories and Hugging Face IDs still work |
+
+`--device=auto` chooses CPU for Fluid/Parakeet and CUDA for Whisper.
+Fluid/Parakeet currently support CPU only, avoiding CUDA/cuDNN compatibility
+problems on Pascal GPUs such as the GTX 1050 Ti. They accept
+`--compute-type=int8` (default) or `--compute-type=float32`.
+Whisper's compute types and CUDA-to-CPU fallback remain unchanged.
+
+Fluid/Parakeet recognize languages jointly with greedy decoding.
+`--language`, `--multilingual` and `--beam-size` apply only to Whisper and do not
+alter ONNX decoding; the command prints a reminder when an ONNX model is selected.
+These ONNX models do not report detected language or language confidence.
+They use regular (not "clean mode") output, preserving fillers and repetitions
+as recognized, and provide VAD-segment timestamps for TXT/SRT.
+They process media in bounded 60-second audio windows with VAD; window boundaries
+can affect words spanning a boundary. Resuming decodes and discards the completed
+prefix without recognizing it again. Whole recordings are not buffered in memory.
+
+In exploratory tests on the i7-8750H / GTX 1050 Ti laptop, Fluid CPU/int8 ran at
+roughly 3–4 times real time and Parakeet CPU/int8 at 6–7 times real time.
+These are not accuracy guarantees: no human-verified reference transcripts were
+used, and mixed-language speech can still contain errors.
 
 > **Compute type note:** `int8_float16` is only efficient on GPUs with
 > compute capability ≥ 7.0 (Turing and newer). Pascal-generation cards
 > like the GTX 1050 Ti (compute capability 6.1) don't support it
-> efficiently, so the default here is `int8_float32`, which CTranslate2
+> efficiently, so the Whisper default is `int8_float32`, which CTranslate2
 > confirms is supported (`uv run inv diagnose` lists supported compute
 > types per device). If you have a newer GPU, override with
 > `--compute-type=int8_float16` for extra speed.
@@ -366,13 +393,22 @@ Also close other GPU-using programs before starting a long transcription.
 
 ## How models are downloaded/cached
 
-The first time you use a given model name, `faster-whisper` downloads it
+The first time you use a Whisper model name, `faster-whisper` downloads it
 from the Hugging Face Hub and caches it under `~/.cache/huggingface/`
 (controlled by the standard `HF_HOME` / `HUGGINGFACE_HUB_CACHE`
 environment variables). Subsequent runs reuse the cached copy — no
 network access is needed afterwards. There is no cloud transcription API
 involved; only the model *weights* are downloaded once, all inference
 runs locally.
+
+Fluid/Parakeet download only the selected precision's ONNX weights into
+`~/.cache/whisper-transcriber/<model>/` (or
+`$XDG_CACHE_HOME/whisper-transcriber/<model>/`). Their Silero VAD model uses
+the standard Hugging Face cache. Once both are cached, they work offline
+(including with `HF_HUB_OFFLINE=1`). No media or transcripts leave the machine.
+Both ONNX models use the CC BY 4.0 license; see the
+[Fluid model card](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx)
+and [Parakeet model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3).
 
 ## CUDA troubleshooting (Linux)
 
@@ -456,6 +492,8 @@ whisper-transcriber/
 │       ├── __init__.py
 │       ├── config.py            # centralized defaults
 │       ├── transcriber.py       # faster-whisper integration
+│       ├── onnx_backend.py      # streaming CPU ONNX integration
+│       ├── models.py            # model names and backend/device selection
 │       ├── downloader.py        # video URL download (yt-dlp)
 │       ├── output.py            # TXT/SRT formatting + incremental writer
 │       ├── cli.py               # orchestration, progress printing, errors
@@ -473,9 +511,9 @@ whisper-transcriber/
 Centralized in `src/whisper_transcriber/config.py`:
 
 ```python
-model = "medium"
-device = "cuda"
-compute_type = "int8_float32"
+model = "fluid-speech-pro"
+device = "auto"  # CPU for ONNX; CUDA for Whisper
+compute_type = "int8"  # ONNX; Whisper defaults to int8_float32
 beam_size = 5
 vad_filter = True
 language = None  # automatic detection
