@@ -70,7 +70,7 @@ The command uses the files in the current working directory.
 ## Usage
 
 ```bash
-# Basic transcription (Fluid Speech Pro, CPU/int8, multilingual)
+# Basic transcription (Whisper large-v3, CUDA/int8_float32, auto language detection)
 uv run inv transcribe path/to/video.mp4
 
 # List available transcription models
@@ -78,6 +78,7 @@ uv run inv models
 
 # Choose a model for this run only
 uv run inv transcribe path/to/video.mp4 --model=parakeet
+uv run inv transcribe path/to/video.mp4 --model=fluid-speech-pro
 uv run inv transcribe path/to/video.mp4 --model=large-v3-turbo
 uv run inv transcribe path/to/video.mp4 --model=large-v3
 
@@ -327,10 +328,10 @@ URL summarization's local fallback uses the same default and accepts
 
 | Model | Backend / automatic device | Notes |
 |-------|----------------------------|-------|
-| `fluid-speech-pro` | ONNX Runtime, CPU/int8 | **Default.** English, Russian, Ukrainian and 22 other languages |
+| `fluid-speech-pro` | ONNX Runtime, CPU/int8 | Optional; English, Russian, Ukrainian and 22 other languages |
 | `parakeet` | ONNX Runtime, CPU/int8 | NVIDIA Parakeet TDT 0.6B v3; same 25 languages |
 | `large-v3-turbo` | faster-whisper, CUDA/int8_float32 | Faster Whisper; some accuracy loss versus large-v3 |
-| `large-v3` | faster-whisper, CUDA/int8_float32 | Previous default; often exceeds 4 GB VRAM and falls back to CPU |
+| `large-v3` | faster-whisper, CUDA/int8_float32 | **Default.** Often exceeds 4 GB VRAM and falls back to CPU |
 | `medium`, `small`, etc. | faster-whisper, CUDA/int8_float32 | Existing Whisper names, CT2 directories and Hugging Face IDs still work |
 
 `--device=auto` chooses CPU for Fluid/Parakeet and CUDA for Whisper.
@@ -511,9 +512,9 @@ whisper-transcriber/
 Centralized in `src/whisper_transcriber/config.py`:
 
 ```python
-model = "fluid-speech-pro"
+model = "large-v3"
 device = "auto"  # CPU for ONNX; CUDA for Whisper
-compute_type = "int8"  # ONNX; Whisper defaults to int8_float32
+compute_type = "int8_float32"  # Whisper; ONNX defaults to int8
 beam_size = 5
 vad_filter = True
 language = None  # automatic detection

@@ -30,9 +30,11 @@ def test_models_command_and_per_run_selection(tmp_path, monkeypatch, capsys) -> 
 
     tasks.models.body(Context())
     listing = capsys.readouterr().out
-    assert "fluid-speech-pro" in listing and "(default)" in listing
+    assert "fluid-speech-pro" in listing
     assert "parakeet" in listing and "large-v3-turbo" in listing
-    assert "large-v3" in listing
+    assert "(default)" in next(
+        line for line in listing.splitlines() if line.startswith("large-v3 ")
+    )
 
     configs = []
 
@@ -43,12 +45,13 @@ def test_models_command_and_per_run_selection(tmp_path, monkeypatch, capsys) -> 
     monkeypatch.setattr(cli, "transcribe", fake_transcribe)
     monkeypatch.setattr(cli, "is_model_cached", lambda *args: True)
     monkeypatch.setattr(tasks, "_ensure_cuda_ld_library_path", lambda device: None)
-    for name in (None, "parakeet", "large-v3-turbo"):
+    for name in (None, "fluid-speech-pro", "parakeet", "large-v3-turbo"):
         kwargs = {"model": name} if name else {}
         with pytest.raises(SystemExit) as result:
             tasks.transcribe.body(Context(), str(tmp_path / "sample.wav"), **kwargs)
         assert result.value.code == 0
     assert [(c.model, c.device, c.compute_type) for c in configs] == [
+        ("large-v3", "cuda", "int8_float32"),
         ("fluid-speech-pro", "cpu", "int8"),
         ("parakeet", "cpu", "int8"),
         ("large-v3-turbo", "cuda", "int8_float32"),

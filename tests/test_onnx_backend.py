@@ -63,7 +63,9 @@ def test_onnx_without_vad_and_lazy_errors(tmp_path: Path) -> None:
     path = _wav(tmp_path / "sample.wav", 21)
     model = MagicMock()
     model.recognize.side_effect = ["hello", RuntimeError("decoder failed")]
-    segments, _ = transcribe(path, TranscriptionConfig(vad_filter=False), model=model)
+    segments, _ = transcribe(
+        path, TranscriptionConfig(model="fluid-speech-pro", vad_filter=False), model=model
+    )
     assert next(segments) == Segment(0.0, 20.0, "hello")
     with pytest.raises(TranscriptionError, match="decoder failed"):
         next(segments)
@@ -106,6 +108,8 @@ def test_download_selection_cache_and_cpu_provider(
 
 def test_onnx_rejects_unsupported_device_and_precision() -> None:
     with pytest.raises(TranscriptionError, match="--device=cpu"):
-        onnx_backend.load_model(TranscriptionConfig(device="cuda"))
+        onnx_backend.load_model(TranscriptionConfig(model="fluid-speech-pro", device="cuda"))
     with pytest.raises(TranscriptionError, match="int8 or float32"):
-        onnx_backend.load_model(TranscriptionConfig(compute_type="float16"))
+        onnx_backend.load_model(
+            TranscriptionConfig(model="fluid-speech-pro", compute_type="float16")
+        )

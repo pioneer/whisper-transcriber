@@ -12,7 +12,7 @@ SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
     {".mp4", ".mkv", ".webm", ".mp3", ".wav", ".m4a", ".avi"}
 )
 
-DEFAULT_MODEL = "fluid-speech-pro"
+DEFAULT_MODEL = "large-v3"
 # ONNX models use CPU; Whisper models retain their CUDA default.
 DEFAULT_DEVICE = "auto"
 # int8_float16 needs compute capability >= 7.0 (Turing+). Pascal cards like the

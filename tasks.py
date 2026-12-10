@@ -71,7 +71,7 @@ def _delete_video_override(delete_video: bool, keep_video: bool) -> bool | None:
 
 @task(
     help={
-        "model": "Model name (default: fluid-speech-pro). Run `uv run inv models` to list.",
+        "model": f"Model name (default: {DEFAULT_MODEL}). Run `uv run inv models` to list.",
         "device": "auto (default): CPU for ONNX, CUDA for Whisper; or cpu/cuda.",
         "compute-type": "ONNX: int8 (default) or float32. Whisper: int8_float32 by default.",
     }
@@ -203,7 +203,8 @@ def models(c: Context) -> None:
         marker = " (default)" if name == DEFAULT_MODEL else ""
         print(f"{name:<21} ONNX Runtime     CPU/int8{marker}\n  {spec.description}")
     for name in available_models():
-        print(f"{name:<21} faster-whisper   CUDA/{DEFAULT_COMPUTE_TYPE}")
+        marker = " (default)" if name == DEFAULT_MODEL else ""
+        print(f"{name:<21} faster-whisper   CUDA/{DEFAULT_COMPUTE_TYPE}{marker}")
     print("\nChoose per run: uv run inv transcribe audio.mp4 --model=parakeet")
     print("Whisper also accepts CTranslate2 model directories and Hugging Face model IDs.")
 
