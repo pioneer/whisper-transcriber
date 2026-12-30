@@ -159,6 +159,7 @@ def summarize(
     cookies: str | None = DEFAULT_COOKIES_FILE,
     delete_video: bool = False,
     keep_video: bool = False,
+    resume: bool = False,
 ) -> None:
     """Summarize a transcript or video URL (Gemini first, then local transcription)."""
     from whisper_transcriber.downloader import is_video_url
@@ -189,6 +190,7 @@ def summarize(
         cookies_from_browser=cookies_from_browser,
         cookies=cookies,
         delete_video=delete_override,
+        resume=resume,
     )
     raise SystemExit(exit_code)
 

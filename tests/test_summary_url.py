@@ -301,3 +301,27 @@ def test_transcript_and_summary_never_uses_gemini(
     assert video.with_suffix(".txt").exists()
     assert video.with_suffix(".srt").exists()
     assert video.with_suffix(".summary.md").exists()
+
+
+def test_resume_skips_gemini_and_resumes_transcription(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "download.mp4"
+    video.write_bytes(b"fake")
+    gemini = MagicMock()
+    transcribe = MagicMock(return_value=0)
+    target = tmp_path / "summary.md"
+    monkeypatch.setattr(cli, "summarize_youtube", gemini)
+    monkeypatch.setattr(cli, "download_video", MagicMock(return_value=video))
+    monkeypatch.setattr(cli, "run_transcribe", transcribe)
+    monkeypatch.setattr(cli, "summarize_file", MagicMock(return_value=(target, "# Summary")))
+    assert cli.run_summarize(URL, resume=True, display=False, delete_video=False) == 0
+    gemini.assert_not_called()
+    assert transcribe.call_args.kwargs["resume"] is True
+
+
+def test_resume_rejects_local_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    summary = MagicMock()
+    monkeypatch.setattr(cli, "summarize_file", summary)
+    assert cli.run_summarize(str(tmp_path / "video.mp4"), resume=True) == 1
+    summary.assert_not_called()

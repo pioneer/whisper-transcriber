@@ -283,6 +283,9 @@ uv run inv summary 'https://youtu.be/VIDEO_ID' --language=English --output=summa
 # Skip Gemini, or customize the local transcription fallback
 uv run inv summary 'https://youtu.be/VIDEO_ID' --no-gemini
 uv run inv summary 'https://youtu.be/VIDEO_ID' --transcription-model=small --device=cpu
+
+# Continue an interrupted local transcription, then summarize (skips Gemini)
+uv run inv summary 'https://youtu.be/VIDEO_ID' --resume
 ```
 
 Set `GEMINI_API_KEY` in your `.env` or shell to enable the direct route. Obtain a

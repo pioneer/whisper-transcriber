@@ -405,8 +405,12 @@ def run_summarize(
     cookies_from_browser: str | None = DEFAULT_COOKIES_FROM_BROWSER,
     cookies: str | None = DEFAULT_COOKIES_FILE,
     delete_video: bool | None = None,
+    resume: bool = False,
 ) -> int:
     """Summarize a transcript, or try Gemini before transcribing a video URL.
+
+    With ``resume``, a video URL skips Gemini and continues the interrupted
+    local transcription before summarizing.
 
     Returns the process exit code (0 on success).
     """
@@ -429,10 +433,18 @@ def run_summarize(
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    if resume and not is_video_url(file):
+        print(
+            "Error: summary --resume needs a video URL. For a local file, use "
+            "`inv transcribe FILE --resume --summarize`.",
+            file=sys.stderr,
+        )
+        return 1
+
     downloaded_path: Path | None = None
     if is_video_url(file):
         video_id = youtube_video_id(file)
-        if gemini and video_id is not None:
+        if gemini and video_id is not None and not resume:
             print(f"Trying Gemini summary for: {file}", flush=True)
             effective_model = os.environ.get("GEMINI_MODEL", gemini_model)
             if gemini_model != DEFAULT_GEMINI_MODEL:
@@ -500,6 +512,7 @@ def run_summarize(
             compute_type=compute_type,
             language=None,
             beam_size=DEFAULT_BEAM_SIZE,
+            resume=resume,
         )
         if result != 0:
             return result
