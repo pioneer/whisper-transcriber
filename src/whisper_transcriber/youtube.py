@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 from .config import DEFAULT_GEMINI_MODEL, SummaryConfig
 from .summarizer import SummaryAPIError, SummaryConfigError, build_system_prompt
+
+# Waits before each retry when Gemini reports temporary overload (HTTP 503).
+RETRY_DELAYS_SECONDS = (3.0, 8.0, 15.0)
 
 
 def youtube_video_id(url: str) -> str | None:
@@ -38,6 +43,34 @@ def youtube_video_id(url: str) -> str | None:
     else:
         return None
     return video_id if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) else None
+
+
+def _http_error_message(exc: urllib.error.HTTPError) -> str:
+    """Describe an HTTP failure without exposing the response body."""
+    message = f"Gemini API HTTP error {exc.code}: {exc.reason}."
+    if exc.code == 403:
+        message += (
+            " The video may be private, unlisted, deleted, or restricted (Gemini supports"
+            " only public videos), or the API key may lack permission."
+        )
+    elif exc.code == 503:
+        message += " The model is temporarily overloaded; try again later."
+    return message
+
+
+def _request_json(request: urllib.request.Request, timeout: float) -> object:
+    """Send a request, retrying only while Gemini is temporarily overloaded."""
+    for delay in (*RETRY_DELAYS_SECONDS, None):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 503 or delay is None:
+                raise
+            exc.close()
+        print(f"Gemini is overloaded; retrying in {delay:g}s...", file=sys.stderr, flush=True)
+        time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def summarize_youtube(
@@ -76,10 +109,9 @@ def summarize_youtube(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        data = _request_json(request, timeout)
     except urllib.error.HTTPError as exc:
-        raise SummaryAPIError(f"Gemini API HTTP error {exc.code}: {exc.reason}") from exc
+        raise SummaryAPIError(_http_error_message(exc)) from exc
     except urllib.error.URLError as exc:
         raise SummaryAPIError(f"Failed to connect to Gemini API: {exc.reason}") from exc
     except (OSError, ValueError) as exc:

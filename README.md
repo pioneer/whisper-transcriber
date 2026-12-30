@@ -298,6 +298,10 @@ Only a Markdown summary is written, by default to
 No request to YouTube is made to discover the video title on this route.
 `summary` and `summarize` are aliases and behave identically.
 
+If Gemini is temporarily overloaded (HTTP 503), the request is retried up to three
+times over about 26 seconds. HTTP 403 usually means the video is not public, but it
+can also mean the API key lacks permission.
+
 If the Gemini key is absent, the video is inaccessible, or the API fails, the
 command reports the reason and downloads/transcribes locally, then summarizes
 the transcript with the existing provider. This fallback requires the usual

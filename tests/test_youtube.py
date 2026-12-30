@@ -153,6 +153,55 @@ def test_gemini_errors(error: Exception, monkeypatch: pytest.MonkeyPatch) -> Non
     assert "test-key" not in str(exc.value)
 
 
+def _http_error(code: int, reason: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(URL, code, reason, {}, io.BytesIO(b"secret"))
+
+
+def test_forbidden_explains_likely_causes_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = MagicMock(side_effect=_http_error(403, "Forbidden"))
+    sleep = MagicMock()
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", opener)
+    monkeypatch.setattr(youtube.time, "sleep", sleep)
+    with pytest.raises(SummaryAPIError) as exc:
+        youtube.summarize_youtube(URL, SummaryConfig(), api_key="test-key")
+    message = str(exc.value)
+    assert "403" in message
+    assert "private" in message
+    assert "API key may lack permission" in message
+    assert "secret" not in message
+    opener.assert_called_once()
+    sleep.assert_not_called()
+
+
+def test_overload_is_retried_until_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    success = _response(
+        {
+            "status": "completed",
+            "steps": [{"type": "model_output", "content": [{"type": "text", "text": "Summary"}]}],
+        }
+    )
+    overloaded = [_http_error(503, "Service Unavailable") for _ in youtube.RETRY_DELAYS_SECONDS]
+    opener = MagicMock(side_effect=[*overloaded, success])
+    sleep = MagicMock()
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", opener)
+    monkeypatch.setattr(youtube.time, "sleep", sleep)
+    assert youtube.summarize_youtube(URL, SummaryConfig(), api_key="test-key") == "Summary"
+    assert [call.args[0] for call in sleep.call_args_list] == list(youtube.RETRY_DELAYS_SECONDS)
+
+
+def test_persistent_overload_stops_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = len(youtube.RETRY_DELAYS_SECONDS) + 1
+    opener = MagicMock(
+        side_effect=[_http_error(503, "Service Unavailable") for _ in range(attempts)]
+    )
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", opener)
+    monkeypatch.setattr(youtube.time, "sleep", MagicMock())
+    with pytest.raises(SummaryAPIError, match="503.*temporarily overloaded") as exc:
+        youtube.summarize_youtube(URL, SummaryConfig(), api_key="test-key")
+    assert "secret" not in str(exc.value)
+    assert opener.call_count == attempts
+
+
 @pytest.mark.parametrize(("url", "key"), [(URL, None), ("https://example.com/video", "key")])
 def test_missing_config_does_not_make_request(
     url: str, key: str | None, monkeypatch: pytest.MonkeyPatch
